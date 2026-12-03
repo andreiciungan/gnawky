@@ -224,9 +224,6 @@ async function registryVersions(name, dir, reg) {
   }
 }
 
-// Audits per package when looking for a safe version (each takes a few seconds).
-const MAX_AUDITS = 7;
-
 /**
  * The version of a package the command adds that has none of its own advisories and no
  * high/critical ones in its dependencies: { version, latest, all, verified }, { lookupFailed }
@@ -259,9 +256,7 @@ async function safeVersion(name, from, own, dir, lockDir, pm, reg, npmFix) {
   if (!candidates.length) return null;
 
   // Audits a version's whole tree: true (clean), false, or null (the audit didn't work).
-  let audits = 0;
   const clean = async (version) => {
-    audits++;
     const res = await resolveNew(dir, lockDir, pm, [{ name, spec: version }]);
     if (res.error || res.auditError) return null;
     const blocking = [...res.advisories.values()].flat().some((a) => BLOCKING.has(a.severity));
@@ -269,26 +264,19 @@ async function safeVersion(name, from, own, dir, lockDir, pm, reg, npmFix) {
   };
   const unverified = (version) => ({ version, latest, all, verified: false });
 
-  // Usually the lowest candidate is fine. When it isn't (an advisory that the original version's
-  // audit didn't list, or vulnerable dependencies), newer releases of the same major are the next
-  // best: if the newest one is clean, binary-search down to the lowest clean one (releases get
-  // fixed and stay fixed, near enough); if not, fall back to the latest version.
-  const first = await clean(candidates[0]);
-  if (first === null) return unverified(candidates[0]);
-  if (first) return { version: candidates[0], latest, all, verified: true };
+  // Recommend the newest release in the major of the first fixed version: as compatible as the
+  // oldest fixed one, with every later bug fix, and the version npm audit and the pre-commit check
+  // usually name too (jsonwebtoken@8.5.1 → 9.0.3, not 9.0.0). If that release isn't clean (an
+  // advisory with no fix yet, vulnerable dependencies), try the oldest fixed one, then the latest.
   const sameMajor = candidates.filter((v) => parse(v).major === parse(candidates[0]).major);
-  let hi = sameMajor.length - 1;
-  const top = hi > 0 ? await clean(sameMajor[hi]) : false;
-  if (top === null) return unverified(sameMajor[hi]);
-  if (top) {
-    let lo = 1;
-    while (lo < hi && audits < MAX_AUDITS) {
-      const mid = Math.floor((lo + hi) / 2);
-      const ok = await clean(sameMajor[mid]);
-      if (ok === null) break;
-      if (ok) hi = mid; else lo = mid + 1;
-    }
-    return { version: sameMajor[hi], latest, all, verified: true };
+  const newest = sameMajor[sameMajor.length - 1];
+  const top = await clean(newest);
+  if (top === null) return unverified(newest);
+  if (top) return { version: newest, latest, all, verified: true };
+  if (newest !== candidates[0]) {
+    const first = await clean(candidates[0]);
+    if (first === null) return unverified(candidates[0]);
+    if (first) return { version: candidates[0], latest, all, verified: true };
   }
   const last = candidates[candidates.length - 1];
   if (parse(last).major === parse(candidates[0]).major) return null;
