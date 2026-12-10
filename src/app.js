@@ -31,7 +31,7 @@ import {
   groupFindings, isGroup, groupFixes, groupTitle, groupTriage, severityCounts, advisoryTitle, idsOf, alsoFixes, triageByPackage,
 } from './groups.js';
 import { rcFile, isInstalled as isHookInstalled, install, uninstall, refresh as refreshHook } from './shellhook.js';
-import { hookTarget, isHookInstalled as isCommitHookOn, installHook, uninstallHook, lefthookSnippet } from './githook.js';
+import { hookTarget, isHookInstalled as isCommitHookOn, installHook, uninstallHook, lefthookSnippet, husky4Snippet } from './githook.js';
 import { recommendPin, pinSpec } from './overrides.js';
 import {
   PROFILES, SCOPE_MODES, projectFiles, buildTree, itemsOf, stateOf, toggle, selectedCount, validKeys, shortKey, scopeSummary,
@@ -1743,8 +1743,8 @@ async function settingsScreen(s) {
       { label: `Semgrep rules: ${s.cfg.semgrepConfigs.join(', ')}`, value: 'rules' },
       { label: `Semgrep skips test and mock files: ${onoff(s.cfg.semgrepSkipTests !== false)}  ${c.gray('(much faster; gitleaks still checks them)')}`, value: 'tests' },
       { label: `Check packages before npm install / yarn add: ${hookFile ? onoff(isHookInstalled(hookFile)) : c.gray('needs zsh or bash')}  ${c.gray(`(all projects${hookFile ? `, ${hookFile.replace(os.homedir(), '~')}` : ''})`)}`, value: 'hook', disabled: !hookFile },
-      ...(commitHook ? [{ label: `Pre-commit dependency check: ${commitHook.kind === 'lefthook' ? c.gray('add it to lefthook') : onoff(isCommitHookOn(commitHook))}  ${c.gray(`(${commitHookWhere(commitHook)})`)}`, value: 'commit-hook' }] : []),
-      ...(pushHook ? [{ label: `Pre-push production warning: ${pushHook.kind === 'lefthook' ? c.gray('add it to lefthook') : onoff(isCommitHookOn(pushHook))}  ${c.gray(`(${commitHookWhere(pushHook)})`)}`, value: 'push-hook' }] : []),
+      ...(commitHook ? [{ label: `Pre-commit dependency check: ${commitHook.file ? onoff(isCommitHookOn(commitHook)) : c.gray(`add it to ${snippetTarget(commitHook)}`)}  ${c.gray(`(${commitHookWhere(commitHook)})`)}`, value: 'commit-hook' }] : []),
+      ...(pushHook ? [{ label: `Pre-push production warning: ${pushHook.file ? onoff(isCommitHookOn(pushHook)) : c.gray(`add it to ${snippetTarget(pushHook)}`)}  ${c.gray(`(${commitHookWhere(pushHook)})`)}`, value: 'push-hook' }] : []),
       { label: `Offer a Claude triage before Review & fix: ${onoff(s.cfg.askTriage !== false)}  ${c.gray('(when nothing is triaged yet)')}`, value: 'askTriage' },
       { label: 'Run setup again (detect stack, install tools)', value: 'setup' },
       { label: 'Reset to defaults', value: 'reset' },
@@ -1791,6 +1791,7 @@ async function settingsScreen(s) {
 /** Where a git hook (pre-commit or pre-push) lives, for labels. */
 function commitHookWhere(t) {
   if (t.kind === 'husky') return 'husky, shared with your team';
+  if (t.kind === 'husky4') return `husky, in ${path.relative(t.root, t.config)}, shared if committed`;
   if (t.kind === 'lefthook') return 'lefthook.yml';
   if (t.kind === 'custom') return `${path.relative(t.root, t.file)}${t.shared ? ', shared if committed' : ''}`;
   return 'this clone only';
@@ -1825,6 +1826,24 @@ function turnOnCommitHook(t) {
   return true;
 }
 
+/** Where the user adds the snippet by hand, for hooks Gnawky can't edit (t.file is null). */
+const snippetTarget = (t) => (t.kind === 'husky4' ? path.relative(t.root, t.config) : 'lefthook.yml');
+
+/** What turning the hook on changes, for confirm prompts. */
+const hookChange = (t) => (t.kind === 'husky4'
+  ? `adds a command to the "${t.hook}" hook in ${path.relative(t.root, t.file)}`
+  : `adds a marked block to ${path.relative(t.root, t.file)}`);
+
+/** Prints the lines to add by hand: lefthook, or a husky 1-4 config in JS or YAML. */
+function printHookSnippet(t) {
+  if (t.kind !== 'husky4') return printLefthookSnippet(t.hook);
+  const file = path.relative(t.root, t.config);
+  console.log(`This project configures husky in ${c.bold(file)}, which Gnawky doesn't edit. Add this to the`);
+  console.log(`${c.bold('hooks')} section there, in front of the existing ${c.bold(`"${t.hook}"`)} command if there is one:\n`);
+  console.log(husky4Snippet(t.hook).split('\n').map((l) => `  ${l}`).join('\n'));
+  console.log();
+}
+
 function printLefthookSnippet(hook = 'pre-commit') {
   console.log('This project uses lefthook, which rewrites the hook scripts itself. Add this to lefthook.yml');
   console.log(`(merge it into an existing ${c.bold(`${hook}:`)} section), then run ${c.bold('lefthook install')}:\n`);
@@ -1837,13 +1856,13 @@ async function commitHookScreen(s, t) {
   header(s);
   if (t.hook === 'pre-push') explainPushHook();
   else explainCommitHook();
-  if (t.kind === 'lefthook') {
-    printLefthookSnippet(t.hook);
+  if (!t.file) {
+    printHookSnippet(t);
   } else if (!isCommitHookOn(t)) {
-    if (await confirm(`Turn it on (adds a marked block to ${path.relative(t.root, t.file)})?`)) turnOnCommitHook(t);
+    if (await confirm(`Turn it on (${hookChange(t)})?`)) turnOnCommitHook(t);
     else return;
   } else {
-    if (!(await confirm(`It's on. Turn it off (removes the block from ${path.relative(t.root, t.file)})?`))) return;
+    if (!(await confirm(`It's on. Turn it off (removes ${t.kind === 'husky4' ? 'its command' : 'the block'} from ${path.relative(t.root, t.file)})?`))) return;
     uninstallHook(t);
     console.log(c.green('\n✔ Removed.'));
   }
@@ -2034,14 +2053,14 @@ async function setupScreen(s, { firstRun = false } = {}) {
   const commitHook = p.lockfile ? hookTarget(s.dir) : null;
   const commitOn = Boolean(commitHook) && isCommitHookOn(commitHook);
   if (commitHook) {
-    const state = commitOn ? c.gray(`on (${commitHookWhere(commitHook)})`) : commitHook.kind === 'lefthook' ? c.yellow('add it to lefthook.yml') : c.yellow('off');
+    const state = commitOn ? c.gray(`on (${commitHookWhere(commitHook)})`) : !commitHook.file ? c.yellow(`add it to ${snippetTarget(commitHook)}`) : c.yellow('off');
     console.log(`  ${commitOn ? c.green('✔') : c.red('✖')} ${c.bold('pre-commit')} ${state}  ${c.accent('recommended')}`);
     console.log(`      ${c.gray('Blocks commits that add dependencies with new high or critical advisories.')}`);
   }
   const pushHook = p.lockfile ? hookTarget(s.dir, 'pre-push') : null;
   const pushOn = Boolean(pushHook) && isCommitHookOn(pushHook);
   if (pushHook) {
-    const state = pushOn ? c.gray(`on (${commitHookWhere(pushHook)})`) : pushHook.kind === 'lefthook' ? c.yellow('add it to lefthook.yml') : c.yellow('off');
+    const state = pushOn ? c.gray(`on (${commitHookWhere(pushHook)})`) : !pushHook.file ? c.yellow(`add it to ${snippetTarget(pushHook)}`) : c.yellow('off');
     console.log(`  ${pushOn ? c.green('✔') : c.red('✖')} ${c.bold('pre-push')}   ${state}  ${c.accent('recommended')}`);
     console.log(`      ${c.gray('Warns before a push about critical/high advisories that ship to production. Never blocks.')}`);
   }
@@ -2079,18 +2098,18 @@ async function setupScreen(s, { firstRun = false } = {}) {
     }
     if (offerCommit) {
       console.log(`${c.bold('pre-commit')}: ${c.gray(`blocks commits that add vulnerable dependencies (${commitHookWhere(commitHook)})`)}`);
-      if (commitHook.kind === 'lefthook') printLefthookSnippet();
+      if (!commitHook.file) printHookSnippet(commitHook);
       else if ((await select('Turn on the pre-commit check?', [
-        { label: `Turn on now  ${c.gray(`(adds a marked block to ${path.relative(commitHook.root, commitHook.file)}; Settings turns it off)`)}`, value: 'on' },
+        { label: `Turn on now  ${c.gray(`(${hookChange(commitHook)}; Settings turns it off)`)}`, value: 'on' },
         { label: 'Skip', value: 'skip' },
       ])) === 'on') turnOnCommitHook(commitHook);
       console.log();
     }
     if (offerPush) {
       console.log(`${c.bold('pre-push')}: ${c.gray(`warns about critical/high advisories that ship to production (${commitHookWhere(pushHook)})`)}`);
-      if (pushHook.kind === 'lefthook') printLefthookSnippet('pre-push');
+      if (!pushHook.file) printHookSnippet(pushHook);
       else if ((await select('Turn on the pre-push warning?', [
-        { label: `Turn on now  ${c.gray(`(adds a marked block to ${path.relative(pushHook.root, pushHook.file)}; Settings turns it off)`)}`, value: 'on' },
+        { label: `Turn on now  ${c.gray(`(${hookChange(pushHook)}; Settings turns it off)`)}`, value: 'on' },
         { label: 'Skip', value: 'skip' },
       ])) === 'on') turnOnCommitHook(pushHook);
       console.log();

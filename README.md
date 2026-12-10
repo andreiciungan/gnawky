@@ -247,7 +247,7 @@ Fix them (gnawky → Findings), ignore them with a reason in gnawky, or commit a
 ```
 
 - **Old findings never block**, so a project with known issues can still commit. Ignored findings (with a reason) don't block either.
-- **Where it goes**: with husky, in `.husky/pre-commit`, so the team gets it when you commit that file. With another `core.hooksPath`, in that folder. Otherwise in `.git/hooks/pre-commit`, for this clone only. For lefthook, Gnawky shows a snippet for `lefthook.yml`, because lefthook rewrites its hook scripts. An existing hook keeps working: Gnawky adds a marked block at the top and removes only that block again.
+- **Where it goes**: with husky, in `.husky/pre-commit`, so the team gets it when you commit that file. With husky 1–4, as a command in the `"husky": { "hooks" }` config in `package.json` or `.huskyrc`, run before the existing `pre-commit` command (for a `.huskyrc.js`, `husky.config.js` or YAML config, Gnawky shows the line to add). With another `core.hooksPath`, in that folder. Otherwise in `.git/hooks/pre-commit`, for this clone only. For lefthook, Gnawky shows a snippet for `lefthook.yml`, because lefthook rewrites its hook scripts. An existing hook keeps working: Gnawky adds a marked block at the top and removes only that block again.
 - **Never blocks for its own problems**: in offline mode, without a network, if the audit fails, or for teammates who don't have gnawky installed, the commit goes through (with a note).
 - Run it by hand with `gnawky pre-commit` (`--min-severity critical` to block only critical findings).
 
@@ -267,7 +267,7 @@ gnawky: pushing anyway; this is a reminder, not a block.
 - **Production only**, worked out the same way as the production priority in Findings: a package counts when a `dependencies` entry brings it in. Dev-only packages (test runners, linters, build tools) are left out, and in Next.js projects devDependencies that aren't tooling count as production. Ignored findings are left out too.
 - **A fresh audit on every push**, so advisories published since your last scan show up too. It usually takes a few seconds. If the audit fails (no network, registry down), Gnawky shows the last results for the same dependencies instead, with their date and a note that newer advisories are missing.
 - **Every project in the repository**: each folder with a lockfile tracked by git is checked, so it works in monorepos too.
-- **Where it goes**: the same as the pre-commit check (`.husky/pre-push`, your `core.hooksPath`, or `.git/hooks/pre-push`; a snippet for lefthook). It reads nothing from the hook's input, so other pre-push tools like git-lfs keep working.
+- **Where it goes**: the same as the pre-commit check (`.husky/pre-push`, the husky 1–4 config, your `core.hooksPath`, or `.git/hooks/pre-push`; a snippet for lefthook). It reads nothing from the hook's input, so other pre-push tools like git-lfs keep working.
 - Run it by hand with `gnawky pre-push` (`--json` for scripts), or ask Claude with `/gnawky:prod`.
 
 ## Safety model
