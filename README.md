@@ -178,6 +178,8 @@ gnawky
 
 Results go to `.gnawky/` in the workspace folder (`workspace.json`, `workspace-findings.json`, `workspace-report.md` and `.html`, with a map of the links). The scan writes nothing into the projects (only Claude triage saves its verdicts there). For fixes, ignoring, Claude triage, secrets and code checks, choose **Open a project**: it opens the normal Gnawky inside that project (which keeps its own `.gnawky/` there), and leaving it brings you back to the workspace. It opens straight in the project's Findings menu, with Review & fix first; going back shows the project's main menu, and back again returns to the workspace. The project starts with the workspace's results for it (marked "workspace, dependencies only"), so it isn't scanned twice, and its first-time setup uses the workspace's online/offline choice. **Full scan** there adds secrets and code checks.
 
+**Fix in recommended order** walks the projects in that order: it opens each one and asks if it's done, and you mark it fixed (saved in `workspace.json`, so you can stop and come back after releasing a shared project). A later workspace scan removes the mark from any project that still has findings with an automatic fix (for example after you reverted the changes). Findings that only have a manual fix don't remove it.
+
 ```bash
 gnawky workspace                          # list the projects and how they use each other
 gnawky workspace --projects api,web,utils # pick projects (saved for next time)

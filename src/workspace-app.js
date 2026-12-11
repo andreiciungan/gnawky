@@ -13,6 +13,7 @@ import {
 } from './workspace.js';
 import { loadTriage, runTriage, triageItems, batchCount, triageEstimate, MAX_PARALLEL } from './triage.js';
 import { shipsToProd } from './prod.js';
+import { isAutoFixable } from './fix.js';
 import { writeWorkspaceReports } from './workspace-report.js';
 import { prodFirstCount } from './prod.js';
 
@@ -170,8 +171,13 @@ async function scanScreen(s) {
   s.result = await scanWorkspace(s.root, s.ws, picked, { onStep: (label) => ticker(label) });
   writeWorkspaceReports(s.root, s.result);
   s.stale = false;
+  const unmarked = unmarkUnfixed(s);
   console.log();
   printResults(s);
+  if (unmarked.length) {
+    console.log(c.yellow(`  No longer marked fixed: ${unmarked.map((u) => `${u.rel} (${u.count} finding${u.count === 1 ? '' : 's'} with an automatic fix)`).join(', ')}.`));
+    console.log(c.gray('  Fix in recommended order picks them up again.\n'));
+  }
   const canTriage = !triageBlocked(s) && triageTodo(s, TRIAGE_PRESETS[0]).length;
   const pick = await select('Next step', [
     ...(canTriage ? [{ label: 'Triage with Claude first (real issue or likely false positive; then the report)', value: 'triage' }] : []),
@@ -374,6 +380,26 @@ function markDone(s, rel, done) {
   if (done) set.add(rel); else set.delete(rel);
   s.ws.fixed = [...set];
   saveWorkspace(s.root, s.ws);
+}
+
+/**
+ * A project marked fixed whose new scan still has findings with an automatic fix (say the
+ * changes were reverted) loses the mark. Manual-only findings keep it: nothing more to do there
+ * automatically. Projects whose audit didn't run keep it too. Returns [{ rel, count }].
+ */
+function unmarkUnfixed(s) {
+  const done = doneSet(s);
+  const out = [];
+  for (const p of s.result.projects) {
+    if (!done.has(p.rel) || !p.tools.some((t) => t.status === 'ran')) continue;
+    const count = p.findings.filter(isAutoFixable).length;
+    if (count) out.push({ rel: p.rel, count });
+  }
+  if (out.length) {
+    s.ws.fixed = [...done].filter((r) => !out.some((u) => u.rel === r));
+    saveWorkspace(s.root, s.ws);
+  }
+  return out;
 }
 
 async function openProject(s, rel) {
